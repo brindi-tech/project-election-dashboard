@@ -1,0 +1,7 @@
+---
+title: "Elections Dashboard"
+subtitle: "Eleições Legislativas Portuguesas"
+format:
+  dashboard:
+    theme: cosmo
+---
