@@ -1,7 +1,708 @@
 ---
-title: "Elections Dashboard"
-subtitle: "Eleições Legislativas Portuguesas"
+title: "Portugal — Legislativas 2026"
+lang: pt-PT
 format:
   dashboard:
     theme: cosmo
+    scrolling: true
+    code-copy: false
+    embed-resources: true
+include-in-header:
+  - text: |
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+      <style>
+        :root {
+          --nav-color: #60798b;
+          --panel-border: #dfe4e8;
+          --muted-text: #6b7280;
+        }
+        html, body, .quarto-dashboard {
+          background: #fff !important;
+          font-family: Arial, Helvetica, sans-serif;
+        }
+        .navbar {
+          min-height: 56px;
+          background: var(--nav-color) !important;
+          border: 0 !important;
+        }
+        .navbar a,
+        .navbar .navbar-brand,
+        .navbar .nav-link,
+        .navbar .navbar-nav .nav-link {
+          color: #fff !important;
+        }
+        .navbar .nav-link.active,
+        .navbar .navbar-nav .nav-link.active {
+          font-weight: 600;
+          background: transparent !important;
+          border-bottom: 2px solid rgba(255,255,255,.85);
+        }
+        .quarto-dashboard .dashboard-page-content {
+          padding: .8rem;
+        }
+        .dashboard-init {
+          display: none !important;
+        }
+        .quarto-dashboard .bslib-grid {
+          gap: .75rem;
+        }
+        .quarto-dashboard .card {
+          border: 1px solid var(--panel-border);
+          border-radius: 6px;
+          box-shadow: none !important;
+          background: #fff;
+        }
+        .quarto-dashboard .card-header {
+          padding: .6rem .8rem;
+          color: #344454;
+          background: #fff;
+          border-bottom: 1px solid #e8ecef;
+          font-size: .9rem;
+          font-weight: 600;
+        }
+        .quarto-dashboard .card-body {
+          display: block !important;
+          padding: .7rem;
+        }
+        .map-frame {
+          width: 100%;
+          height: clamp(280px, 38vh, 390px);
+          min-height: 280px;
+          border-radius: 3px;
+        }
+        .metric-list {
+          display: flex;
+          flex-direction: column;
+          gap: .95rem;
+        }
+        .metric {
+          padding: .2rem 0 .75rem;
+          border-bottom: 1px solid #edf0f2;
+        }
+        .metric:last-child {
+          padding-bottom: .1rem;
+          border-bottom: 0;
+        }
+        .metric-value {
+          color: #314b60;
+          font-size: clamp(1.25rem, 2vw, 1.8rem);
+          font-weight: 600;
+          line-height: 1.2;
+          overflow-wrap: anywhere;
+        }
+        .metric-description {
+          margin-top: .25rem;
+          color: var(--muted-text);
+          font-size: .78rem;
+          line-height: 1.35;
+        }
+        .metric-secondary {
+          padding-top: .7rem;
+          border-top: 1px solid #e8ecef;
+          color: #4b5563;
+          font-size: .78rem;
+          line-height: 1.65;
+        }
+        .metric-secondary strong {
+          color: #263746;
+          font-weight: 600;
+        }
+        .panel-title {
+          margin: 0 0 .55rem;
+          color: #344454;
+          font-size: .9rem;
+          font-weight: 600;
+        }
+        .table-panel {
+          max-height: clamp(280px, 38vh, 390px);
+          min-height: 280px;
+          overflow: auto;
+        }
+        .table-panel table {
+          width: 100%;
+          margin: 0;
+          border-collapse: collapse;
+          font-size: .82rem;
+        }
+        .table-panel th,
+        .table-panel td {
+          padding: .38rem .45rem;
+          border-bottom: 1px solid #edf0f2;
+          vertical-align: middle;
+        }
+        .table-panel th {
+          position: sticky;
+          top: 0;
+          z-index: 1;
+          color: #526170;
+          background: #fff;
+          font-weight: 600;
+        }
+        .table-panel tr:last-child td {
+          border-bottom: 0;
+        }
+        .quarto-dashboard select {
+          width: 100%;
+          min-height: 2.2rem;
+          padding: .35rem .5rem;
+          border: 1px solid #cfd6dc;
+          border-radius: 4px;
+          background: #fff;
+        }
+        .quarto-dashboard label {
+          margin-bottom: .25rem;
+          color: var(--muted-text);
+          font-size: .8rem;
+        }
+        @media (max-width: 900px) {
+          .quarto-dashboard .dashboard-page-content {
+            padding: .55rem;
+          }
+          .map-frame {
+            height: 330px;
+          }
+          .table-panel {
+            max-height: 340px;
+          }
+        }
+      </style>
 ---
+
+```{ojs}
+//| echo: false
+//| classes: dashboard-init
+resultados = await FileAttachment("data/resultados.json").json()
+```
+
+```{ojs}
+//| echo: false
+//| classes: dashboard-init
+geojson = await FileAttachment("data/ContinenteDistritos_geo.geojson").json()
+```
+
+```{ojs}
+//| echo: false
+//| classes: dashboard-init
+fmtNumero = valor => new Intl.NumberFormat("pt-PT", {
+  maximumFractionDigits: 0
+}).format(valor ?? 0)
+
+fmtPercentagem = valor => `${new Intl.NumberFormat("pt-PT", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1
+}).format(valor ?? 0)}%`
+
+normalizarDistrito = nome => String(nome ?? "")
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .trim()
+  .toLowerCase()
+
+numeroSeguro = valor => Number.isFinite(valor) ? valor : 0
+
+partidos = Object.keys(resultados).filter(nome =>
+  !["Inscritos", "Votantes"].includes(nome)
+)
+
+distritosComDados = Object.keys(resultados.Inscritos)
+  .filter(nome => !["Total", "Europa", "Fora da Europa"].includes(nome))
+
+distritosEleitorais = Object.keys(resultados.Inscritos)
+  .filter(nome => nome !== "Total")
+
+getPartyColors = () => Object.fromEntries(
+  partidos.map((partido, indice) => [
+    partido,
+    `hsl(${(indice * 137.508) % 360} 68% 46%)`
+  ])
+)
+
+coresPartidos = getPartyColors()
+
+votosPorDistrito = distrito => Object.fromEntries(
+  partidos.map(partido => [
+    partido,
+    numeroSeguro(resultados[partido]?.[distrito])
+  ])
+)
+
+partyVotesByDistrict = partido => Object.fromEntries(
+  distritosComDados.map(distrito => [
+    distrito,
+    numeroSeguro(resultados[partido]?.[distrito])
+  ])
+)
+
+totalVotosDistrito = distrito =>
+  Object.values(votosPorDistrito(distrito))
+    .reduce((total, votos) => total + votos, 0)
+
+percentagemPartido = (partido, distrito) => {
+  const total = totalVotosDistrito(distrito)
+  return total > 0
+    ? (numeroSeguro(resultados[partido]?.[distrito]) / total) * 100
+    : 0
+}
+
+partidoVencedor = distrito => {
+  const votos = votosPorDistrito(distrito)
+  const vencedor = partidos.reduce((melhor, partido) =>
+    votos[partido] > votos[melhor] ? partido : melhor
+  , partidos[0])
+  return vencedor && votos[vencedor] > 0 ? vencedor : null
+}
+
+totalInscritos = numeroSeguro(resultados.Inscritos.Total)
+totalVotantes = numeroSeguro(resultados.Votantes.Total)
+taxaAbstencaoNacional = totalInscritos > 0
+  ? ((totalInscritos - totalVotantes) / totalInscritos) * 100
+  : 0
+
+taxasAbstencao = distritosComDados
+  .map(distrito => {
+    const inscritos = numeroSeguro(resultados.Inscritos[distrito])
+    const votantes = numeroSeguro(resultados.Votantes[distrito])
+    return {
+      distrito,
+      taxa: inscritos > 0 ? ((inscritos - votantes) / inscritos) * 100 : null
+    }
+  })
+  .filter(registo => registo.taxa !== null)
+
+distritoMaiorAbstencao = taxasAbstencao.reduce(
+  (maior, atual) => atual.taxa > maior.taxa ? atual : maior
+)
+
+distritoMenorAbstencao = taxasAbstencao.reduce(
+  (menor, atual) => atual.taxa < menor.taxa ? atual : menor
+)
+
+votosNacionaisPartido = Object.fromEntries(
+  partidos.map(partido => [
+    partido,
+    distritosEleitorais.reduce(
+      (total, distrito) => total + numeroSeguro(resultados[partido]?.[distrito]),
+      0
+    )
+  ])
+)
+
+partidoMaisVotado = partidos.reduce((melhor, partido) =>
+  votosNacionaisPartido[partido] > votosNacionaisPartido[melhor]
+    ? partido
+    : melhor
+, partidos[0])
+```
+
+# Stats
+
+## Row {height=100%}
+
+### Column {width=18%}
+
+#### Indicadores
+
+```{ojs}
+//| echo: false
+html`<div class="metric-list">
+  <div class="metric">
+    <div class="metric-value">${fmtPercentagem(taxaAbstencaoNacional)}</div>
+    <div class="metric-description">Taxa de abstenção nacional</div>
+  </div>
+  <div class="metric">
+    <div class="metric-value">${fmtNumero(totalInscritos)}</div>
+    <div class="metric-description">Eleitores inscritos</div>
+  </div>
+  <div class="metric">
+    <div class="metric-value">${distritoMenorAbstencao.distrito}</div>
+    <div class="metric-description">Menor taxa de abstenção — ${fmtPercentagem(distritoMenorAbstencao.taxa)}</div>
+  </div>
+  <div class="metric-secondary">
+    <div><strong>Votantes:</strong> ${fmtNumero(totalVotantes)}</div>
+    <div><strong>Maior abstenção:</strong> ${distritoMaiorAbstencao.distrito} (${fmtPercentagem(distritoMaiorAbstencao.taxa)})</div>
+    <div><strong>Partido mais votado:</strong> ${partidoMaisVotado}</div>
+  </div>
+</div>`
+```
+
+### Column {width=41%}
+
+#### Partido mais votado por distrito
+
+```{ojs}
+//| echo: false
+mapaVencedores = {
+  const elemento = html`<div class="map-frame"></div>`
+  const painel = html`<div>
+    <div class="panel-title">Partido mais votado por distrito</div>
+  </div>`
+  painel.append(elemento)
+  const mapa = L.map(elemento)
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 12
+  }).addTo(mapa)
+
+  const porNome = new Map(
+    distritosComDados.map(distrito => [normalizarDistrito(distrito), distrito])
+  )
+
+  const camada = L.geoJSON(geojson, {
+    style: feature => {
+      const distrito = porNome.get(normalizarDistrito(feature.properties?.Distrito))
+      const vencedor = distrito ? partidoVencedor(distrito) : null
+      return {
+        color: "#ffffff",
+        weight: 1.5,
+        fillColor: vencedor ? coresPartidos[vencedor] : "#9ca3af",
+        fillOpacity: 0.78
+      }
+    },
+    onEachFeature: (feature, camadaDistrito) => {
+      const nomeGeo = feature.properties?.Distrito ?? "Distrito desconhecido"
+      const distrito = porNome.get(normalizarDistrito(nomeGeo))
+      const vencedor = distrito ? partidoVencedor(distrito) : null
+      camadaDistrito.bindTooltip(
+        distrito
+          ? `${distrito} — ${vencedor ?? "Sem votos"}`
+          : `${nomeGeo} — sem correspondência nos resultados`
+      )
+      camadaDistrito.on({
+        mouseover: evento => {
+          evento.target.setStyle({ weight: 3, color: "#111827", fillOpacity: 0.95 })
+          evento.target.bringToFront()
+        },
+        mouseout: evento => camada.resetStyle(evento.target)
+      })
+      camadaDistrito.on("click", () => {
+        const indiceDistrito = distritosComDados.indexOf(distrito)
+        if (indiceDistrito >= 0) {
+          const inputDistrito = viewof distritoSelecionado
+          inputDistrito.value = distrito
+          inputDistrito.dispatchEvent(new Event("input", { bubbles: true }))
+        }
+      })
+    }
+  }).addTo(mapa)
+
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!elemento.isConnected) return
+    mapa.invalidateSize()
+    if (camada.getLayers().length) mapa.fitBounds(camada.getBounds())
+  }))
+  invalidation.then(() => mapa.remove())
+  return painel
+}
+```
+
+#### Intensidade de votos por partido
+
+```{ojs}
+//| echo: false
+viewof partidoSelecionado = {
+  const seletor = Inputs.select(partidos, {
+    label: "Partido",
+    value: partidoMaisVotado
+  })
+  const elemento = html`<div class="map-frame"></div>`
+  const raiz = html`<div class="party-map">
+    <div class="panel-title">Intensidade de votos por partido</div>
+    <div class="party-filter"></div>
+    <div class="party-map-frame"></div>
+  </div>`
+  raiz.value = seletor.value
+  raiz.querySelector(".party-filter").append(seletor)
+  raiz.querySelector(".party-map-frame").append(elemento)
+
+  const mapa = L.map(elemento)
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 12
+  }).addTo(mapa)
+
+  const porNome = new Map(
+    distritosComDados.map(distrito => [normalizarDistrito(distrito), distrito])
+  )
+  const camada = L.geoJSON(geojson, {
+    style: () => ({
+      color: "#ffffff",
+      weight: 1.5,
+      fillColor: coresPartidos[seletor.value],
+      fillOpacity: 0.12
+    }),
+    onEachFeature: (feature, camadaDistrito) => {
+      const nomeGeo = feature.properties?.Distrito ?? "Distrito desconhecido"
+      const distrito = porNome.get(normalizarDistrito(nomeGeo))
+      camadaDistrito.bindTooltip(
+        distrito
+          ? `${distrito} — ${seletor.value}: ${fmtPercentagem(percentagemPartido(seletor.value, distrito))}`
+          : `${nomeGeo} — sem correspondência nos resultados`
+      )
+      camadaDistrito.on({
+        mouseover: evento => {
+          evento.target.setStyle({ weight: 3, color: "#111827", fillOpacity: 0.95 })
+          evento.target.bringToFront()
+        },
+        mouseout: evento => camada.resetStyle(evento.target)
+      })
+    }
+  }).addTo(mapa)
+
+  function atualizarIntensidade() {
+    camada.eachLayer(camadaDistrito => {
+      const distrito = porNome.get(
+        normalizarDistrito(camadaDistrito.feature.properties?.Distrito)
+      )
+      const intensidade = distrito
+        ? percentagemPartido(seletor.value, distrito) / 100
+        : 0
+      camadaDistrito.setStyle({
+        fillColor: coresPartidos[seletor.value],
+        fillOpacity: distrito ? 0.12 + intensidade * 0.82 : 0.12
+      })
+      if (distrito) {
+        camadaDistrito.setTooltipContent(
+          `${distrito} — ${seletor.value}: ${fmtPercentagem(percentagemPartido(seletor.value, distrito))}`
+        )
+      }
+    })
+  }
+
+  seletor.addEventListener("input", () => {
+    raiz.value = seletor.value
+    atualizarIntensidade()
+    raiz.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  raiz.addEventListener("input", evento => {
+    if (evento.target === raiz) seletor.value = raiz.value
+  })
+
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!elemento.isConnected) return
+    mapa.invalidateSize()
+    if (camada.getLayers().length) mapa.fitBounds(camada.getBounds())
+  }))
+  atualizarIntensidade()
+  invalidation.then(() => mapa.remove())
+  return raiz
+}
+```
+
+### Column {width=41%}
+
+#### Resultados do distrito selecionado
+
+```{ojs}
+//| echo: false
+viewof distritoSelecionado = {
+  const seletor = Inputs.select(distritosComDados, {
+    label: "Distrito selecionado",
+    value: "Lisboa"
+  })
+  const raiz = html`<div class="district-results">
+    <div class="district-filter"></div>
+    <div class="table-panel">
+      <table>
+        <thead><tr><th>partido</th><th style="text-align:right">valor</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>`
+  const corpoTabela = raiz.querySelector("tbody")
+  raiz.value = seletor.value
+  raiz.querySelector(".district-filter").append(seletor)
+  raiz.prepend(html`<div class="panel-title">Resultados do distrito selecionado</div>`)
+
+  function atualizarTabela() {
+    const votos = votosPorDistrito(seletor.value)
+    const linhas = partidos
+      .map(partido => ({ partido, votos: votos[partido] }))
+      .sort((a, b) => b.votos - a.votos)
+      .map(registo => html`<tr>
+      <td><span style="color:${coresPartidos[registo.partido]}">●</span> ${registo.partido}</td>
+      <td style="text-align:right">${fmtNumero(registo.votos)}</td>
+    </tr>`)
+    corpoTabela.replaceChildren(...linhas)
+  }
+
+  seletor.addEventListener("input", () => {
+    raiz.value = seletor.value
+    atualizarTabela()
+    raiz.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  raiz.addEventListener("input", evento => {
+    if (evento.target === raiz) {
+      seletor.value = raiz.value
+      atualizarTabela()
+    }
+  })
+
+  atualizarTabela()
+  return raiz
+}
+```
+
+#### Resultados do partido selecionado
+
+```{ojs}
+//| echo: false
+tabelaPartido = {
+  const votosPorDistritoSelecionado = partyVotesByDistrict(partidoSelecionado)
+  const linhas = Object.entries(votosPorDistritoSelecionado)
+    .map(([distrito, votos]) => ({ distrito, votos }))
+    .sort((a, b) => b.votos - a.votos)
+    .map(registo => html`<tr>
+      <td>${registo.distrito}</td>
+      <td style="text-align:right">${fmtNumero(registo.votos)}</td>
+    </tr>`)
+  return html`<div>
+    <div class="panel-title">Resultados do partido selecionado</div>
+    <div class="table-panel">
+      <table>
+        <thead><tr><th>Distrito</th><th style="text-align:right">Votos</th></tr></thead>
+        <tbody>${linhas}</tbody>
+      </table>
+    </div>
+    <p class="metric-description">O mapa mostra os distritos continentais existentes no GeoJSON. A tabela inclui também os distritos sem geometria, incluindo Açores e Madeira.</p>
+  </div>`
+}
+```
+
+# Piechart
+
+## Row
+
+### Column
+
+#### Distribuição dos votos por partido e distrito
+
+```{ojs}
+//| echo: false
+sunburst = {
+  const tamanho = 720
+  const raio = tamanho / 2
+  const dados = {
+    name: "Portugal",
+    children: partidos.map(partido => ({
+      name: partido,
+      children: distritosEleitorais
+        .map(distrito => ({
+          name: distrito,
+          value: numeroSeguro(resultados[partido]?.[distrito])
+        }))
+        .filter(registo => registo.value > 0)
+    })).filter(partido => partido.children.length > 0)
+  }
+  const raiz = d3.hierarchy(dados)
+    .sum(registo => registo.value ?? 0)
+    .sort((a, b) => b.value - a.value)
+  d3.partition().size([2 * Math.PI, 1])(raiz)
+  raiz.each(no => {
+    no.current = { x0: no.x0, x1: no.x1, y0: no.y0, y1: no.y1 }
+  })
+
+  const escalaAngulo = d3.scaleLinear()
+    .domain([0, 2 * Math.PI])
+    .range([0, 2 * Math.PI])
+  const escalaRaio = d3.scaleLinear()
+    .domain([0, 1])
+    .range([0, raio])
+  const arco = d3.arc()
+    .startAngle(no => escalaAngulo(no.x0))
+    .endAngle(no => escalaAngulo(no.x1))
+    .padAngle(no => Math.min((no.x1 - no.x0) / 2, 0.005))
+    .padRadius(raio / 2)
+    .innerRadius(no => escalaRaio(no.y0))
+    .outerRadius(no => Math.max(escalaRaio(no.y0), escalaRaio(no.y1) - 1))
+
+  const svg = d3.create("svg")
+    .attr("viewBox", [-raio, -raio, tamanho, tamanho])
+    .attr("width", "100%")
+    .attr("style", "max-width: 720px; height: auto; font: 11px sans-serif;")
+  const grupo = svg.append("g")
+  let foco = raiz
+
+  const corDoNo = no => {
+    const partido = no.depth === 1
+      ? no
+      : no.ancestors().find(antepassado => antepassado.depth === 1)
+    return partido ? coresPartidos[partido.data.name] : "#64748b"
+  }
+
+  const caminho = grupo.selectAll("path")
+    .data(raiz.descendants().filter(no => no.depth > 0))
+    .join("path")
+    .attr("fill", corDoNo)
+    .attr("fill-opacity", no =>
+      no.current.y1 <= 1 && no.current.y0 >= 0 && no.current.x1 > no.current.x0
+        ? 1
+        : 0
+    )
+    .attr("stroke", "#ffffff")
+    .attr("stroke-width", 1)
+    .attr("d", no => arco(no.current))
+    .style("cursor", "pointer")
+    .on("click", (evento, no) => aproximar(no))
+
+  caminho.append("title").text(no => {
+    const votos = fmtNumero(no.value)
+    const percentagem = no.parent?.value > 0
+      ? fmtPercentagem((no.value / no.parent.value) * 100)
+      : "—"
+    const trilho = no.ancestors().reverse().map(antepassado => antepassado.data.name)
+    return `${trilho.join(" › ")}\nVotos: ${votos}\nPercentagem do nível superior: ${percentagem}`
+  })
+
+  const centro = grupo.append("g")
+    .style("cursor", "pointer")
+    .on("click", () => aproximar(foco.parent ?? raiz))
+  centro.append("circle")
+    .attr("r", raio / 3 - 3)
+    .attr("fill", "#ffffff")
+  const textoCentro = centro.append("text")
+    .attr("text-anchor", "middle")
+    .attr("dy", "-0.15em")
+    .attr("font-weight", "600")
+    .text(foco.data.name)
+  centro.append("text")
+    .attr("text-anchor", "middle")
+    .attr("dy", "1.4em")
+    .attr("fill", "#64748b")
+    .text("clicar para recuar")
+
+  function aproximar(no) {
+    foco = no
+    textoCentro.text(foco.data.name)
+    const transicao = grupo.transition().duration(750)
+    const dominioX = d3.interpolate(escalaAngulo.domain(), [no.x0, no.x1])
+    const dominioY = d3.interpolate(escalaRaio.domain(), [no.y0, 1])
+    transicao.tween("zoom", () => progresso => {
+      escalaAngulo.domain(dominioX(progresso))
+      escalaRaio.domain(dominioY(progresso))
+    })
+    caminho.transition(transicao)
+      .attrTween("d", noAtual => {
+        const interpolar = d3.interpolate(noAtual.current, noAtual)
+        return progresso => {
+          noAtual.current = interpolar(progresso)
+          return arco(noAtual.current)
+        }
+      })
+      .attr("fill-opacity", noAtual =>
+        noAtual.current.y1 <= 1 &&
+        noAtual.current.y0 >= 0 &&
+        noAtual.current.x1 > noAtual.current.x0
+          ? 1
+          : 0
+      )
+  }
+
+  return svg.node()
+}
+```
+
+Clique num segmento para ampliar esse partido ou distrito. Clique no centro para recuar um nível. Cada arco inclui uma tooltip com o caminho hierárquico, os votos e a percentagem do respetivo nível superior.
+
+Os ficheiros fornecidos incluem um ficheiro de resultados com referência a 2025; a designação “Legislativas 2026” no título é mantida conforme pedido, mas não confirma o ano dos valores. O dashboard lê diretamente `resultados.json` sem alterar os dados originais.
